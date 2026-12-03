@@ -3,28 +3,75 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TVMcalsi — Financial Notebook</title>
+<title>FinSight — Corporate Finance & TVM Platform</title>
 <link rel="stylesheet" href="css/notebook.css">
+<link rel="stylesheet" href="css/corporate.css">
 <script src="js/engine.js"></script>
+<script src="js/corpfin-engine.js"></script>
 </head>
-<body>
+<body class="corp-body">
+
+<!-- Corporate Top Navigation -->
+<header class="corp-header" id="corpHeader">
+  <div class="corp-brand-group">
+    <button class="corp-mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle Menu">☰ Menu</button>
+    <div class="corp-logo">
+      <span class="corp-logo-mark">FS</span>
+      <span>FinSight</span>
+    </div>
+    <span class="corp-badge">Corporate Finance</span>
+  </div>
+  <nav class="corp-topnav" aria-label="Primary Navigation">
+    <button class="corp-nav-btn active" data-module="mod-overview">Overview</button>
+    <button class="corp-nav-btn" data-module="mod-tvm">Financial Tools</button>
+    <button class="corp-nav-btn" data-module="mod-case">Business Analysis</button>
+    <button class="corp-nav-btn" data-module="mod-reports">Reports</button>
+  </nav>
+  <div class="corp-header-actions">
+    <button class="corp-btn corp-btn-secondary corp-btn-sm" id="exportJsonBtn" title="Export Project JSON">Export JSON</button>
+    <label class="corp-btn corp-btn-secondary corp-btn-sm" style="cursor:pointer; margin:0;" title="Import Project JSON">
+      Import JSON<input type="file" id="importJsonInput" accept=".json" style="display:none;">
+    </label>
+    <button id="themeToggle" class="corp-btn corp-btn-secondary corp-btn-sm">Theme</button>
+  </div>
+</header>
+
+<div class="corp-layout">
+  <aside class="corp-sidebar" id="corpSidebar" aria-label="Module Navigation">
+    <div class="corp-sidebar-label">Executive</div>
+    <button class="corp-side-btn active" data-module="mod-overview">Overview Dashboard</button>
+    <div class="corp-sidebar-label">Financial Tools</div>
+    <button class="corp-side-btn" data-module="mod-tvm">Time Value of Money</button>
+    <button class="corp-side-btn" data-module="mod-wacc">Cost of Capital &amp; WACC</button>
+    <button class="corp-side-btn" data-module="mod-capbud">Capital Budgeting</button>
+    <button class="corp-side-btn" data-module="mod-wc">Working Capital</button>
+    <div class="corp-sidebar-label">Business &amp; Reporting</div>
+    <button class="corp-side-btn" data-module="mod-case">Deccan Foods Case Study</button>
+    <button class="corp-side-btn" data-module="mod-reports">Financial Reports</button>
+  </aside>
+
+  <div class="corp-main">
+    <!-- Module 1: Overview -->
+    <section id="mod-overview" class="corp-module active"></section>
+
+    <!-- Module 2: Existing TVM Calculators (Preserved) -->
+    <section id="mod-tvm" class="corp-module">
 
 <!-- Opening Experience -->
-<div id="introScreen" class="intro-screen">
+<div id="introScreen" class="intro-screen" style="display:none;">
   <div class="intro-brand">TVMcalsi</div>
   <h1 class="intro-title">FINANCIAL<br>CALCULATIONS<br>MADE CLEAR.</h1>
   <p class="intro-desc">A simple workspace for understanding how your money changes over time.</p>
   <div class="scroll-indicator">↓<br>SCROLL TO BEGIN</div>
 </div>
 
-<div class="page" id="mainPage" style="display:none;">
-<header class="topbar">
+<div class="page" id="mainPage">
+<header class="topbar" style="display:none;">
   <div>
     <div class="brand">TVMcalsi</div>
     <div class="subtitle">Time Value of Money · Financial Calculation Notebook</div>
   </div>
   <div style="display:flex; flex-direction:column; align-items:flex-end;">
-    <button id="themeToggle" class="btn secondary" style="padding: 4px 8px; font-size:11px; margin-bottom:5px;">Toggle Theme</button>
     <div class="meta">BS3210<br>ASSIGNMENT 01</div>
   </div>
 </header>
@@ -265,6 +312,24 @@
 </main>
 </div>
 <footer class="footer" style="display:none;" id="footerBar"><span>TVMcalsi · Financial Calculation Notebook</span><span>BS3210 · Assignment 1</span></footer>
+    </section>
+
+    <!-- Module 3: Cost of Capital & WACC -->
+    <section id="mod-wacc" class="corp-module"></section>
+
+    <!-- Module 4: Capital Budgeting -->
+    <section id="mod-capbud" class="corp-module"></section>
+
+    <!-- Module 5: Working Capital -->
+    <section id="mod-wc" class="corp-module"></section>
+
+    <!-- Module 6: Business Case Study -->
+    <section id="mod-case" class="corp-module"></section>
+
+    <!-- Module 7: Financial Reports -->
+    <section id="mod-reports" class="corp-module"></section>
+  </div>
+</div>
 
 <!-- Global Error Screen -->
 <div id="globalErrorScreen" style="display:none; position:fixed; inset:0; background:var(--paper); z-index:999; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:20px;">
@@ -279,5 +344,6 @@
 </div>
 
 <script src="js/app.js"></script>
+<script src="js/corpfin-app.js"></script>
 </body>
 </html>
