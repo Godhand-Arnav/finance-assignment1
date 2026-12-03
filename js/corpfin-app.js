@@ -1,881 +1,606 @@
 /**
- * FinSight Corporate Finance UI & Integration Controller
- * Connects CorpFinEngine + FinSightEngine to the Corporate Shell,
- * manages localStorage persistence, cross-module linking, and reporting.
+ * Financial Dashboard on Business Financials
+ * 3-Tab Interactive Application:
+ *   1. Estimation of Cost of Capital
+ *   2. Capital Budgeting
+ *   3. Working Capital Estimation
  */
 (function () {
-  const STORAGE_KEY = 'finsight_corp_state';
   const fmt = (n) => (typeof FinSightEngine !== 'undefined' ? FinSightEngine.formatCurrency(n) : '₹' + Number(n).toLocaleString('en-IN'));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  function getDefaultState() {
-    return {
-      isSample: true,
-      company: {
-        name: 'Deccan Foods Pvt. Ltd.',
-        sector: 'Food Manufacturing (Illustrative SME)',
-        taxRate: 25
-      },
-      wacc: {
-        weightingMode: 'book',
-        sources: [
-          { id: 'src-1', name: 'Equity Share Capital', category: 'equity', method: 'CAPM', bookValue: 3000000, marketValue: 3500000, cost: 14.5 },
-          { id: 'src-2', name: 'Term Bank Loan', category: 'debt', method: 'After-tax Kd', bookValue: 2000000, marketValue: 2000000, cost: 10.0, afterTaxCost: 7.5 }
-        ]
-      },
-      capbud: {
-        projectName: 'Automated Packaging Machinery',
-        initialInvestment: 1500000,
-        duration: 5,
-        cashInflows: [450000, 500000, 550000, 550000, 500000],
-        cashOutflows: [50000, 50000, 60000, 60000, 70000],
-        salvageValue: 150000,
-        useLinkedWacc: true,
-        manualDiscountRate: 12.0,
-        targetPayback: 4.0,
-        requiredARR: 15.0
-      },
-      wc: {
-        rawMaterial: 400000,
-        wip: 150000,
-        finishedGoods: 350000,
-        receivables: 750000,
-        cash: 250000,
-        otherCA: 100000,
-        payables: 450000,
-        outstandingWages: 120000,
-        outstandingExpenses: 80000,
-        shortTermBorrowings: 200000,
-        otherCL: 50000,
-        cogs: 4800000,
-        creditSales: 7200000,
-        creditPurchases: 3200000,
-        operatingDays: 365
-      },
-      caseStudy: {
-        initialInvestment: 5000000,
-        equityFunding: 3000000,
-        bankLoan: 2000000,
-        annualRevenue: 8000000,
-        annualOpex: 5500000,
-        revenueGrowth: 10,
-        proposedExpansion: 'Automated Packaging Machinery'
-      }
-    };
-  }
-
-  function loadState() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return getDefaultState();
-      return { ...getDefaultState(), ...JSON.parse(raw) };
-    } catch {
-      return getDefaultState();
-    }
-  }
-
-  let state = loadState();
-  function saveState() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  }
-
-  // Compute live linked metrics across modules
-  function computeAll() {
-    let waccRes = null;
-    let waccErr = null;
-    try {
-      waccRes = CorpFinEngine.calculateWACC({
-        sources: state.wacc.sources,
-        weightingMode: state.wacc.weightingMode
-      });
-    } catch (e) {
-      waccErr = e.message;
-    }
-
-    const effectiveDiscountRate = (state.capbud.useLinkedWacc && waccRes)
-      ? Number(waccRes.wacc.toFixed(2))
-      : Number(state.capbud.manualDiscountRate);
-
-    let cbRes = null;
-    let cbErr = null;
-    try {
-      cbRes = CorpFinEngine.evaluateCapitalBudgeting({
-        projectName: state.capbud.projectName,
-        initialInvestment: Number(state.capbud.initialInvestment),
-        cashInflows: state.capbud.cashInflows.slice(0, state.capbud.duration),
-        cashOutflows: state.capbud.cashOutflows.slice(0, state.capbud.duration),
-        discountRate: effectiveDiscountRate,
-        salvageValue: Number(state.capbud.salvageValue),
-        targetPayback: Number(state.capbud.targetPayback),
-        requiredARR: Number(state.capbud.requiredARR)
-      });
-    } catch (e) {
-      cbErr = e.message;
-    }
-
-    const wcRes = CorpFinEngine.calculateWorkingCapital(state.wc);
-
-    return { waccRes, waccErr, effectiveDiscountRate, cbRes, cbErr, wcRes };
-  }
-
-  // Navigation
-  function switchModule(modId) {
+  function switchTab(modId) {
     document.querySelectorAll('.corp-module').forEach((m) => m.classList.remove('active'));
-    const target = document.getElementById(modId);
-    if (target) target.classList.add('active');
-
-    document.querySelectorAll('.corp-side-btn').forEach((b) => {
+    document.getElementById(modId)?.classList.add('active');
+    document.querySelectorAll('.corp-nav-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.module === modId);
     });
-    document.querySelectorAll('.corp-nav-btn').forEach((b) => {
-      const match = b.dataset.module === modId ||
-        (b.dataset.module === 'mod-tvm' && ['mod-tvm', 'mod-wacc', 'mod-capbud', 'mod-wc'].includes(modId));
-      b.classList.toggle('active', match);
-    });
-
-    document.getElementById('corpSidebar')?.classList.remove('open');
-
-    if (modId === 'mod-overview') renderOverview();
-    if (modId === 'mod-wacc') renderWacc();
-    if (modId === 'mod-capbud') renderCapBud();
-    if (modId === 'mod-wc') renderWC();
-    if (modId === 'mod-case') renderCaseStudy();
-    if (modId === 'mod-reports') renderReports();
   }
 
   // =========================================================================
-  // 1. OVERVIEW DASHBOARD
+  // TAB 1: ESTIMATION OF COST OF CAPITAL
   // =========================================================================
-  function renderOverview() {
-    const { waccRes, cbRes, wcRes } = computeAll();
-    const totalInv = state.caseStudy.initialInvestment + (wcRes.netWorkingCapital > 0 ? wcRes.netWorkingCapital : 0);
-    const ebitda = state.caseStudy.annualRevenue - state.caseStudy.annualOpex;
+  let waccSources = [
+    { name: 'Equity Shares', category: 'Equity', amount: 3000000, cost: 14.0 },
+    { name: 'Preference Shares', category: 'Preference', amount: 1000000, cost: 10.0 },
+    { name: 'Debentures (After-Tax)', category: 'Debt', amount: 2000000, cost: 7.5 }
+  ];
 
-    const el = document.getElementById('mod-overview');
-    el.innerHTML = `
-      <div class="corp-page-header">
-        <div>
-          <div class="corp-kicker">Executive Dashboard</div>
-          <h1 class="corp-title">${esc(state.company.name)} — Financial Overview</h1>
-          <p class="corp-subtitle">Live consolidated metrics calculated from your Cost of Capital, Capital Budgeting, Working Capital, and Business Case Study modules. ${state.isSample ? '<span class="link-badge manual">Illustrative Sample Profile</span>' : ''}</p>
-        </div>
-        <div style="display:flex; gap:8px;">
-          <button class="corp-btn corp-btn-secondary corp-btn-sm" id="ovLoadSample">Load Sample Data</button>
-          <button class="corp-btn corp-btn-secondary corp-btn-sm" id="ovResetBlank">Start Blank</button>
-        </div>
-      </div>
-
-      <div class="corp-grid-4">
-        <div class="corp-card">
-          <div class="kpi-label">Total Investment Req.</div>
-          <div class="kpi-value">${fmt(totalInv)}</div>
-          <div class="kpi-sub">Initial CapEx + Net Working Capital</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">WACC (Hurdle Rate)</div>
-          <div class="kpi-value">${waccRes ? waccRes.wacc.toFixed(2) + '%' : 'N/A'}</div>
-          <div class="kpi-sub">${waccRes ? `${waccRes.weightingMode.toUpperCase()} value weighted` : 'Check financing sources'}</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Active Project NPV</div>
-          <div class="kpi-value ${cbRes && cbRes.npv >= 0 ? 'positive' : 'negative'}">${cbRes ? fmt(cbRes.npv) : 'N/A'}</div>
-          <div class="kpi-sub">${cbRes ? `${esc(cbRes.projectName)} · ${cbRes.verdict}` : 'Configure Capital Budgeting'}</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Cash Conversion Cycle</div>
-          <div class="kpi-value">${wcRes.cashConversionCycle !== null ? wcRes.cashConversionCycle.toFixed(1) + ' days' : 'N/A'}</div>
-          <div class="kpi-sub">Net WC: ${fmt(wcRes.netWorkingCapital)}</div>
-        </div>
-      </div>
-
-      <div class="corp-grid-2">
-        <div class="corp-card">
-          <h3 class="corp-card-title">Capital Structure (Equity vs Debt)</h3>
-          ${waccRes ? `
-            <div style="margin-bottom:12px; font-size:13px; color:var(--text-secondary);">
-              Total Capital: <strong>${fmt(waccRes.totalCapital)}</strong>
-            </div>
-            <div style="display:flex; height:24px; border-radius:6px; overflow:hidden; background:var(--surface-alt); margin-bottom:12px;">
-              <div style="width:${(waccRes.totalEquity / waccRes.totalCapital * 100).toFixed(1)}%; background:var(--primary);" title="Equity"></div>
-              <div style="width:${(waccRes.totalPreference / waccRes.totalCapital * 100).toFixed(1)}%; background:var(--warning);" title="Preference"></div>
-              <div style="width:${(waccRes.totalDebt / waccRes.totalCapital * 100).toFixed(1)}%; background:var(--success);" title="Debt"></div>
-            </div>
-            <div style="display:flex; gap:16px; flex-wrap:wrap; font-size:12.5px;">
-              <span><strong>Equity:</strong> ${fmt(waccRes.totalEquity)} (${(waccRes.totalEquity / waccRes.totalCapital * 100).toFixed(1)}%)</span>
-              <span><strong>Preference:</strong> ${fmt(waccRes.totalPreference)} (${(waccRes.totalPreference / waccRes.totalCapital * 100).toFixed(1)}%)</span>
-              <span><strong>Debt:</strong> ${fmt(waccRes.totalDebt)} (${(waccRes.totalDebt / waccRes.totalCapital * 100).toFixed(1)}%)</span>
-            </div>
-          ` : '<p class="corp-subtitle">Add valid financing sources in Cost of Capital.</p>'}
-        </div>
-
-        <div class="corp-card">
-          <h3 class="corp-card-title">Revenue vs Operating Expenses (Annual)</h3>
-          <div style="font-size:13px; margin-bottom:10px;">
-            Projected Revenue: <strong>${fmt(state.caseStudy.annualRevenue)}</strong> · OpEx: <strong>${fmt(state.caseStudy.annualOpex)}</strong> · Operating Margin: <strong class="${ebitda >= 0 ? 'positive' : 'negative'}">${fmt(ebitda)}</strong>
-          </div>
-          <div style="display:flex; flex-direction:column; gap:8px;">
-            <div>
-              <div style="font-size:12px; margin-bottom:2px;">Revenue</div>
-              <div style="height:16px; width:100%; background:var(--primary); border-radius:4px;"></div>
-            </div>
-            <div>
-              <div style="font-size:12px; margin-bottom:2px;">Operating Expenses</div>
-              <div style="height:16px; width:${Math.min(100, (state.caseStudy.annualOpex / Math.max(1, state.caseStudy.annualRevenue)) * 100).toFixed(1)}%; background:var(--warning); border-radius:4px;"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="corp-card">
-        <h3 class="corp-card-title">Quick Module Navigation</h3>
-        <div style="display:flex; flex-wrap:wrap; gap:10px;">
-          <button class="corp-btn corp-btn-primary" data-jump="mod-tvm">Open TVM Calculators (7 Modules)</button>
-          <button class="corp-btn corp-btn-secondary" data-jump="mod-wacc">Configure Cost of Capital &amp; WACC</button>
-          <button class="corp-btn corp-btn-secondary" data-jump="mod-capbud">Evaluate Capital Budgeting</button>
-          <button class="corp-btn corp-btn-secondary" data-jump="mod-wc">Estimate Working Capital</button>
-          <button class="corp-btn corp-btn-secondary" data-jump="mod-case">Deccan Foods Case Study</button>
-          <button class="corp-btn corp-btn-secondary" data-jump="mod-reports">Generate Financial Report</button>
-        </div>
-      </div>
-    `;
-
-    el.querySelectorAll('[data-jump]').forEach((b) => b.addEventListener('click', () => switchModule(b.dataset.jump)));
-    document.getElementById('ovLoadSample').addEventListener('click', () => {
-      state = getDefaultState();
-      saveState();
-      renderOverview();
-    });
-    document.getElementById('ovResetBlank').addEventListener('click', () => {
-      state.isSample = false;
-      state.company.name = 'New Business Project';
-      state.wacc.sources = [{ id: 'src-1', name: 'Equity Capital', category: 'equity', method: 'Manual', bookValue: 1000000, marketValue: 1000000, cost: 12 }];
-      state.capbud.initialInvestment = 500000;
-      state.capbud.cashInflows = [150000, 150000, 150000, 150000, 150000];
-      state.capbud.cashOutflows = [0, 0, 0, 0, 0];
-      saveState();
-      renderOverview();
-    });
-  }
-
-  // =========================================================================
-  // 2. COST OF CAPITAL & WACC
-  // =========================================================================
-  function renderWacc() {
-    const { waccRes, waccErr } = computeAll();
+  function renderWaccTab() {
     const el = document.getElementById('mod-wacc');
-
     el.innerHTML = `
       <div class="corp-page-header">
         <div>
-          <div class="corp-kicker">Module 02 · Financing</div>
-          <h1 class="corp-title">Cost of Capital &amp; WACC</h1>
-          <p class="corp-subtitle">Classify Equity, Preference, and Debt sources, compute component costs (DGM, CAPM, After-tax Kd), and calculate Weighted Average Cost of Capital.</p>
-        </div>
-        <div class="corp-field" style="min-width:180px;">
-          <label for="waccWeightMode">Weighting Basis</label>
-          <select id="waccWeightMode">
-            <option value="book" ${state.wacc.weightingMode === 'book' ? 'selected' : ''}>Book Value Weights</option>
-            <option value="market" ${state.wacc.weightingMode === 'market' ? 'selected' : ''}>Market Value Weights</option>
-          </select>
+          <div class="corp-kicker">Tab 01</div>
+          <h1 class="corp-title">Estimation of Cost of Capital</h1>
+          <p class="corp-subtitle">Calculate Cost of Equity (Ke), Cost of Preference Shares (Kp), Cost of Debt (Kd), and Weighted Average Cost of Capital (WACC) with step-by-step substitution.</p>
         </div>
       </div>
 
-      ${waccErr ? `<div class="corp-alert corp-alert-danger">${esc(waccErr)}</div>` : ''}
-
-      ${waccRes ? `
-      <div class="corp-grid-4">
-        <div class="corp-card">
-          <div class="kpi-label">Final WACC</div>
-          <div class="kpi-value positive">${waccRes.wacc.toFixed(2)}%</div>
-          <div class="kpi-sub">Formula: ${waccRes.formula}</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Total Equity</div>
-          <div class="kpi-value">${fmt(waccRes.totalEquity)}</div>
-          <div class="kpi-sub">${((waccRes.totalEquity / waccRes.totalCapital) * 100).toFixed(1)}% weight</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Total Preference</div>
-          <div class="kpi-value">${fmt(waccRes.totalPreference)}</div>
-          <div class="kpi-sub">${((waccRes.totalPreference / waccRes.totalCapital) * 100).toFixed(1)}% weight</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Total Debt</div>
-          <div class="kpi-value">${fmt(waccRes.totalDebt)}</div>
-          <div class="kpi-sub">${((waccRes.totalDebt / waccRes.totalCapital) * 100).toFixed(1)}% weight</div>
-        </div>
-      </div>` : ''}
-
+      <!-- A. Cost of Equity (Ke) -->
       <div class="corp-card" style="margin-bottom:20px;">
-        <h3 class="corp-card-title">Financing Sources</h3>
-        <div class="corp-table-wrap">
-          <table class="corp-table">
-            <thead>
-              <tr>
-                <th>Source Name</th>
-                <th>Category</th>
-                <th class="num">Book Value (₹)</th>
-                <th class="num">Market Value (₹)</th>
-                <th class="num">Weight</th>
-                <th class="num">Effective Cost</th>
-                <th class="num">Weighted Cost</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${(waccRes ? waccRes.breakdown : state.wacc.sources).map((s, idx) => `
-                <tr>
-                  <td><strong>${esc(s.name)}</strong><br><span style="font-size:11px; color:var(--text-secondary);">${esc(s.method || '')}</span></td>
-                  <td>${esc(s.category.toUpperCase())}</td>
-                  <td class="num">${fmt(s.bookValue)}</td>
-                  <td class="num">${fmt(s.marketValue)}</td>
-                  <td class="num">${s.weight !== undefined ? s.weight.toFixed(2) + '%' : '-'}</td>
-                  <td class="num">${s.effectiveCost !== undefined ? s.effectiveCost.toFixed(2) + '%' : Number(s.cost).toFixed(2) + '%'}</td>
-                  <td class="num">${s.weightedCost !== undefined ? s.weightedCost.toFixed(2) + '%' : '-'}</td>
-                  <td><button class="corp-btn corp-btn-danger corp-btn-sm" data-del-src="${idx}">Remove</button></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="corp-card">
-        <h3 class="corp-card-title">Add Financing Source</h3>
+        <h3 class="corp-card-title">1. Cost of Equity (Ke)</h3>
         <div class="corp-form-grid">
           <div class="corp-field">
-            <label for="srcName">Source Name</label>
-            <input id="srcName" type="text" placeholder="e.g. Debentures / Retained Earnings">
+            <label for="keMethod">Calculation Method</label>
+            <select id="keMethod">
+              <option value="dgm">Dividend Growth Method: Ke = [D0(1+g)/P0] + g</option>
+              <option value="nogrowth">No-Growth Method: Ke = (D / P0) × 100</option>
+              <option value="capm">CAPM Method: Ke = Rf + β(Rm − Rf)</option>
+            </select>
           </div>
+        </div>
+        <div id="keInputs" class="corp-form-grid"></div>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <button class="corp-btn corp-btn-primary" id="keCalcBtn">Calculate Ke</button>
+          <button class="corp-btn corp-btn-secondary" id="keResetBtn">Reset</button>
+        </div>
+        <div id="keOut"></div>
+      </div>
+
+      <!-- B. Cost of Preference Shares (Kp) -->
+      <div class="corp-card" style="margin-bottom:20px;">
+        <h3 class="corp-card-title">2. Cost of Preference Shares (Kp)</h3>
+        <div class="corp-form-grid">
           <div class="corp-field">
-            <label for="srcCat">Category</label>
-            <select id="srcCat">
-              <option value="equity">Equity (Shares / Retained Earnings)</option>
-              <option value="preference">Preference Shares</option>
-              <option value="debt">Debt (Loan / Debentures / Bonds)</option>
+            <label for="kpMethod">Preference Share Type</label>
+            <select id="kpMethod">
+              <option value="irred">Irredeemable: Kp = (Annual Dividend / Net Proceeds) × 100</option>
+              <option value="red">Redeemable: Kp = [Dp + (RV−NP)/n] / [(RV+NP)/2] × 100</option>
+            </select>
+          </div>
+        </div>
+        <div id="kpInputs" class="corp-form-grid"></div>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <button class="corp-btn corp-btn-primary" id="kpCalcBtn">Calculate Kp</button>
+          <button class="corp-btn corp-btn-secondary" id="kpResetBtn">Reset</button>
+        </div>
+        <div id="kpOut"></div>
+      </div>
+
+      <!-- C. Cost of Debt (Kd) -->
+      <div class="corp-card" style="margin-bottom:20px;">
+        <h3 class="corp-card-title">3. Cost of Debt (Kd)</h3>
+        <div class="corp-form-grid">
+          <div class="corp-field">
+            <label for="kdMethod">Debt Type</label>
+            <select id="kdMethod">
+              <option value="irred">Irredeemable Debt</option>
+              <option value="red">Redeemable Debt</option>
+            </select>
+          </div>
+        </div>
+        <div id="kdInputs" class="corp-form-grid"></div>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <button class="corp-btn corp-btn-primary" id="kdCalcBtn">Calculate Kd</button>
+          <button class="corp-btn corp-btn-secondary" id="kdResetBtn">Reset</button>
+        </div>
+        <div id="kdOut"></div>
+      </div>
+
+      <!-- D. WACC -->
+      <div class="corp-card">
+        <h3 class="corp-card-title">4. Weighted Average Cost of Capital (WACC)</h3>
+        <div class="corp-form-grid">
+          <div class="corp-field">
+            <label for="waccSrcName">Source of Capital</label>
+            <select id="waccSrcName">
+              <option value="Equity Shares">Equity Shares</option>
+              <option value="Retained Earnings">Retained Earnings</option>
+              <option value="Preference Shares">Preference Shares</option>
+              <option value="Bank Loans">Bank Loans</option>
+              <option value="Debentures">Debentures</option>
+              <option value="Bonds">Bonds</option>
             </select>
           </div>
           <div class="corp-field">
-            <label for="srcBook">Book Value (₹)</label>
-            <input id="srcBook" type="number" value="1000000" min="0">
+            <label for="waccSrcCat">Category</label>
+            <select id="waccSrcCat">
+              <option value="Equity">Equity</option>
+              <option value="Preference">Preference</option>
+              <option value="Debt">Debt</option>
+            </select>
           </div>
           <div class="corp-field">
-            <label for="srcMarket">Market Value (₹)</label>
-            <input id="srcMarket" type="number" value="1000000" min="0">
+            <label for="waccSrcAmt">Amount Invested (₹)</label>
+            <input id="waccSrcAmt" type="number" min="0" value="1000000">
           </div>
           <div class="corp-field">
-            <label for="srcCost">Before-Tax / Component Cost (%)</label>
-            <input id="srcCost" type="number" step="0.1" value="12" min="0">
-          </div>
-          <div class="corp-field">
-            <label for="srcTax">Tax Rate (%) — for Debt</label>
-            <input id="srcTax" type="number" step="0.1" value="${state.company.taxRate}" min="0" max="100">
+            <label for="waccSrcCost">Cost of Capital (%)</label>
+            <input id="waccSrcCost" type="number" step="0.01" min="0" value="12">
           </div>
         </div>
-        <button class="corp-btn corp-btn-primary" id="addSourceBtn">Add Financing Source</button>
+        <div style="display:flex; gap:8px; margin-bottom:16px;">
+          <button class="corp-btn corp-btn-primary" id="waccAddBtn">Add Source</button>
+          <button class="corp-btn corp-btn-secondary" id="waccResetBtn">Reset Sources</button>
+        </div>
+        <div id="waccTableOut"></div>
       </div>
     `;
 
-    document.getElementById('waccWeightMode').addEventListener('change', (e) => {
-      state.wacc.weightingMode = e.target.value;
-      saveState();
-      renderWacc();
-    });
-
-    el.querySelectorAll('[data-del-src]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.wacc.sources.splice(Number(btn.dataset.delSrc), 1);
-        saveState();
-        renderWacc();
-      });
-    });
-
-    document.getElementById('addSourceBtn').addEventListener('click', () => {
-      const name = document.getElementById('srcName').value.trim() || 'New Financing Source';
-      const category = document.getElementById('srcCat').value;
-      const bookValue = Number(document.getElementById('srcBook').value) || 0;
-      const marketValue = Number(document.getElementById('srcMarket').value) || 0;
-      const cost = Number(document.getElementById('srcCost').value) || 0;
-      const taxRate = Number(document.getElementById('srcTax').value) || 0;
-
-      const entry = {
-        id: 'src-' + Date.now(),
-        name,
-        category,
-        method: category === 'debt' ? `After-tax (${taxRate}% tax)` : 'Direct Cost',
-        bookValue,
-        marketValue,
-        cost
-      };
-      if (category === 'debt') {
-        entry.afterTaxCost = CorpFinEngine.calculateCostOfDebt({ interestRate: cost, taxRate }).afterTaxCost;
+    // Wire Ke
+    const renderKeInputs = () => {
+      const m = document.getElementById('keMethod').value;
+      const box = document.getElementById('keInputs');
+      if (m === 'dgm') {
+        box.innerHTML = `
+          <div class="corp-field"><label>Current Market Price P0 (₹)</label><input id="keP0" type="number" min="0.01" value="100"></div>
+          <div class="corp-field"><label>Last Dividend Paid D0 (₹)</label><input id="keD0" type="number" min="0" value="8"></div>
+          <div class="corp-field"><label>Expected Growth Rate g (%)</label><input id="keG" type="number" step="0.1" value="5"></div>
+        `;
+      } else if (m === 'nogrowth') {
+        box.innerHTML = `
+          <div class="corp-field"><label>Annual Dividend per Share D (₹)</label><input id="keD" type="number" min="0" value="10"></div>
+          <div class="corp-field"><label>Current Market Price P0 (₹)</label><input id="keP0" type="number" min="0.01" value="100"></div>
+        `;
+      } else {
+        box.innerHTML = `
+          <div class="corp-field"><label>Risk-Free Rate Rf (%)</label><input id="keRf" type="number" step="0.1" min="0" value="6.5"></div>
+          <div class="corp-field"><label>Expected Market Return Rm (%)</label><input id="keRm" type="number" step="0.1" min="0" value="14"></div>
+          <div class="corp-field"><label>Beta (β)</label><input id="keBeta" type="number" step="0.05" value="1.2"></div>
+        `;
       }
-      state.wacc.sources.push(entry);
-      saveState();
-      renderWacc();
+    };
+    document.getElementById('keMethod').addEventListener('change', renderKeInputs);
+    renderKeInputs();
+
+    document.getElementById('keCalcBtn').addEventListener('click', () => {
+      const m = document.getElementById('keMethod').value;
+      const out = document.getElementById('keOut');
+      try {
+        if (m === 'dgm') {
+          const p0 = Number(document.getElementById('keP0').value);
+          const d0 = Number(document.getElementById('keD0').value);
+          const g = Number(document.getElementById('keG').value);
+          if (p0 <= 0 || d0 < 0 || isNaN(g)) throw new Error('Enter valid P0 > 0, D0 ≥ 0, and growth rate g.');
+          const d1 = d0 * (1 + g / 100);
+          const ke = (d1 / p0 + g / 100) * 100;
+          out.innerHTML = `<div class="corp-alert corp-alert-success">
+            <strong>Formula:</strong> Ke = [D0 × (1 + g) / P0] + g<br>
+            <strong>Substitution:</strong> [${d0} × (1 + ${g / 100}) / ${p0}] + ${g / 100} = ${ke.toFixed(2)}%<br>
+            <strong>Result:</strong> Cost of Equity (Ke) = <strong>${ke.toFixed(2)}%</strong> — Minimum return required by equity shareholders.
+          </div>`;
+        } else if (m === 'nogrowth') {
+          const d = Number(document.getElementById('keD').value);
+          const p0 = Number(document.getElementById('keP0').value);
+          if (p0 <= 0 || d < 0) throw new Error('Enter valid D ≥ 0 and P0 > 0.');
+          const ke = (d / p0) * 100;
+          out.innerHTML = `<div class="corp-alert corp-alert-success">
+            <strong>Formula:</strong> Ke = (D / P0) × 100<br>
+            <strong>Substitution:</strong> (${d} / ${p0}) × 100 = ${ke.toFixed(2)}%<br>
+            <strong>Result:</strong> Cost of Equity (Ke) = <strong>${ke.toFixed(2)}%</strong>
+          </div>`;
+        } else {
+          const rf = Number(document.getElementById('keRf').value);
+          const rm = Number(document.getElementById('keRm').value);
+          const beta = Number(document.getElementById('keBeta').value);
+          const res = CorpFinEngine.calculateCostOfEquityCAPM({ rf, beta, rm });
+          out.innerHTML = `<div class="corp-alert corp-alert-success">
+            <strong>Formula:</strong> ${res.formula}<br>
+            <strong>Substitution:</strong> ${res.working}<br>
+            <strong>Result:</strong> Cost of Equity (Ke) = <strong>${res.cost.toFixed(2)}%</strong>
+          </div>`;
+        }
+      } catch (e) {
+        out.innerHTML = `<div class="corp-alert corp-alert-danger">${esc(e.message)}</div>`;
+      }
+    });
+    document.getElementById('keResetBtn').addEventListener('click', () => { renderKeInputs(); document.getElementById('keOut').innerHTML = ''; });
+
+    // Wire Kp
+    const renderKpInputs = () => {
+      const m = document.getElementById('kpMethod').value;
+      const box = document.getElementById('kpInputs');
+      if (m === 'irred') {
+        box.innerHTML = `
+          <div class="corp-field"><label>Face Value (₹)</label><input id="kpFV" type="number" min="1" value="100"></div>
+          <div class="corp-field"><label>Preference Dividend Rate (%)</label><input id="kpRate" type="number" step="0.1" min="0" value="10"></div>
+          <div class="corp-field"><label>Issue Price (₹)</label><input id="kpIssue" type="number" min="1" value="100"></div>
+          <div class="corp-field"><label>Issue Expenses (₹)</label><input id="kpExp" type="number" min="0" value="5"></div>
+        `;
+      } else {
+        box.innerHTML = `
+          <div class="corp-field"><label>Annual Preference Dividend (₹)</label><input id="kpDiv" type="number" min="0" value="10"></div>
+          <div class="corp-field"><label>Redemption Value (₹)</label><input id="kpRV" type="number" min="1" value="105"></div>
+          <div class="corp-field"><label>Net Proceeds (₹)</label><input id="kpNP" type="number" min="1" value="95"></div>
+          <div class="corp-field"><label>Years to Redemption (n)</label><input id="kpYrs" type="number" min="1" value="5"></div>
+        `;
+      }
+    };
+    document.getElementById('kpMethod').addEventListener('change', renderKpInputs);
+    renderKpInputs();
+
+    document.getElementById('kpCalcBtn').addEventListener('click', () => {
+      const m = document.getElementById('kpMethod').value;
+      const out = document.getElementById('kpOut');
+      try {
+        if (m === 'irred') {
+          const fv = Number(document.getElementById('kpFV').value);
+          const rate = Number(document.getElementById('kpRate').value);
+          const issue = Number(document.getElementById('kpIssue').value);
+          const exp = Number(document.getElementById('kpExp').value);
+          const div = fv * (rate / 100);
+          const np = issue - exp;
+          const res = CorpFinEngine.calculateCostOfPreference({ dividend: div, netProceeds: np });
+          out.innerHTML = `<div class="corp-alert corp-alert-success">
+            <strong>Annual Dividend:</strong> ${fmt(div)} · <strong>Net Proceeds:</strong> ${fmt(np)}<br>
+            <strong>Formula:</strong> ${res.formula}<br>
+            <strong>Substitution:</strong> (${div} / ${np}) × 100 = <strong>${res.cost.toFixed(2)}%</strong>
+          </div>`;
+        } else {
+          const div = Number(document.getElementById('kpDiv').value);
+          const rv = Number(document.getElementById('kpRV').value);
+          const np = Number(document.getElementById('kpNP').value);
+          const yrs = Number(document.getElementById('kpYrs').value);
+          const res = CorpFinEngine.calculateCostOfPreference({ dividend: div, netProceeds: np, redemptionValue: rv, years: yrs });
+          out.innerHTML = `<div class="corp-alert corp-alert-success">
+            <strong>Formula:</strong> ${res.formula}<br>
+            <strong>Substitution:</strong> ${res.working}<br>
+            <strong>Result:</strong> Cost of Preference (Kp) = <strong>${res.cost.toFixed(2)}%</strong>
+          </div>`;
+        }
+      } catch (e) {
+        out.innerHTML = `<div class="corp-alert corp-alert-danger">${esc(e.message)}</div>`;
+      }
+    });
+    document.getElementById('kpResetBtn').addEventListener('click', () => { renderKpInputs(); document.getElementById('kpOut').innerHTML = ''; });
+
+    // Wire Kd
+    const renderKdInputs = () => {
+      const m = document.getElementById('kdMethod').value;
+      const box = document.getElementById('kdInputs');
+      if (m === 'irred') {
+        box.innerHTML = `
+          <div class="corp-field"><label>Face Value (₹)</label><input id="kdFV" type="number" min="1" value="100"></div>
+          <div class="corp-field"><label>Interest Rate (%)</label><input id="kdRate" type="number" step="0.1" min="0" value="10"></div>
+          <div class="corp-field"><label>Issue Price (₹)</label><input id="kdIssue" type="number" min="1" value="100"></div>
+          <div class="corp-field"><label>Issue Expenses (₹)</label><input id="kdExp" type="number" min="0" value="2"></div>
+          <div class="corp-field"><label>Corporate Tax Rate (%)</label><input id="kdTax" type="number" step="0.1" min="0" max="100" value="25"></div>
+        `;
+      } else {
+        box.innerHTML = `
+          <div class="corp-field"><label>Annual Interest (₹)</label><input id="kdInt" type="number" min="0" value="10"></div>
+          <div class="corp-field"><label>Redemption Value (₹)</label><input id="kdRV" type="number" min="1" value="105"></div>
+          <div class="corp-field"><label>Net Proceeds (₹)</label><input id="kdNP" type="number" min="1" value="95"></div>
+          <div class="corp-field"><label>Years to Redemption (n)</label><input id="kdYrs" type="number" min="1" value="5"></div>
+          <div class="corp-field"><label>Corporate Tax Rate (%)</label><input id="kdTax" type="number" step="0.1" min="0" max="100" value="25"></div>
+        `;
+      }
+    };
+    document.getElementById('kdMethod').addEventListener('change', renderKdInputs);
+    renderKdInputs();
+
+    document.getElementById('kdCalcBtn').addEventListener('click', () => {
+      const m = document.getElementById('kdMethod').value;
+      const out = document.getElementById('kdOut');
+      try {
+        const taxRate = Number(document.getElementById('kdTax').value);
+        if (m === 'irred') {
+          const fv = Number(document.getElementById('kdFV').value);
+          const rate = Number(document.getElementById('kdRate').value);
+          const issue = Number(document.getElementById('kdIssue').value);
+          const exp = Number(document.getElementById('kdExp').value);
+          const interest = fv * (rate / 100);
+          const np = issue - exp;
+          if (np <= 0) throw new Error('Net proceeds must be greater than 0.');
+          const beforeTax = (interest / np) * 100;
+          const afterTax = beforeTax * (1 - taxRate / 100);
+          out.innerHTML = `<div class="corp-alert corp-alert-success">
+            <strong>Annual Interest:</strong> ${fmt(interest)} · <strong>Net Proceeds:</strong> ${fmt(np)}<br>
+            <strong>Before-Tax Kd:</strong> (${interest} / ${np}) × 100 = <strong>${beforeTax.toFixed(2)}%</strong><br>
+            <strong>After-Tax Kd:</strong> ${beforeTax.toFixed(2)}% × (1 − ${taxRate / 100}) = <strong>${afterTax.toFixed(2)}%</strong>
+          </div>`;
+        } else {
+          const annualInterest = Number(document.getElementById('kdInt').value);
+          const rv = Number(document.getElementById('kdRV').value);
+          const np = Number(document.getElementById('kdNP').value);
+          const yrs = Number(document.getElementById('kdYrs').value);
+          if (np <= 0 || yrs <= 0) throw new Error('Net proceeds and years must be greater than 0.');
+          const beforeTax = ((annualInterest + (rv - np) / yrs) / ((rv + np) / 2)) * 100;
+          const afterTax = ((annualInterest * (1 - taxRate / 100) + (rv - np) / yrs) / ((rv + np) / 2)) * 100;
+          out.innerHTML = `<div class="corp-alert corp-alert-success">
+            <strong>Before-Tax Kd:</strong> <strong>${beforeTax.toFixed(2)}%</strong><br>
+            <strong>After-Tax Kd:</strong> <strong>${afterTax.toFixed(2)}%</strong> (reflecting ${taxRate}% tax shield on interest)
+          </div>`;
+        }
+      } catch (e) {
+        out.innerHTML = `<div class="corp-alert corp-alert-danger">${esc(e.message)}</div>`;
+      }
+    });
+    document.getElementById('kdResetBtn').addEventListener('click', () => { renderKdInputs(); document.getElementById('kdOut').innerHTML = ''; });
+
+    // Wire WACC Table
+    const renderWaccTable = () => {
+      const box = document.getElementById('waccTableOut');
+      const total = waccSources.reduce((s, x) => s + x.amount, 0);
+      if (total <= 0) {
+        box.innerHTML = '<div class="corp-alert corp-alert-warning">Add at least one financing source with a positive amount.</div>';
+        return;
+      }
+      let wacc = 0;
+      const rows = waccSources.map((s, idx) => {
+        const w = (s.amount / total) * 100;
+        const wc = (w / 100) * s.cost;
+        wacc += wc;
+        return `<tr>
+          <td><strong>${esc(s.name)}</strong> (${esc(s.category)})</td>
+          <td class="num">${fmt(s.amount)}</td>
+          <td class="num">${w.toFixed(2)}%</td>
+          <td class="num">${s.cost.toFixed(2)}%</td>
+          <td class="num">${wc.toFixed(2)}%</td>
+          <td><button class="corp-btn corp-btn-danger corp-btn-sm" data-rm="${idx}">Remove</button></td>
+        </tr>`;
+      }).join('');
+
+      box.innerHTML = `
+        <div class="corp-alert corp-alert-info" style="font-size:15px;">
+          <strong>Overall WACC = ${wacc.toFixed(2)}%</strong> · Total Capital = ${fmt(total)}
+        </div>
+        <div class="corp-table-wrap">
+          <table class="corp-table">
+            <thead><tr><th>Source of Capital</th><th class="num">Amount</th><th class="num">Weight</th><th class="num">Cost</th><th class="num">Weighted Cost</th><th>Action</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      `;
+      box.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
+        waccSources.splice(Number(b.dataset.rm), 1);
+        renderWaccTable();
+      }));
+    };
+    renderWaccTable();
+
+    document.getElementById('waccAddBtn').addEventListener('click', () => {
+      const name = document.getElementById('waccSrcName').value;
+      const category = document.getElementById('waccSrcCat').value;
+      const amount = Number(document.getElementById('waccSrcAmt').value);
+      const cost = Number(document.getElementById('waccSrcCost').value);
+      if (amount <= 0 || cost < 0 || isNaN(amount) || isNaN(cost)) {
+        alert('Enter a positive amount and non-negative cost.');
+        return;
+      }
+      waccSources.push({ name, category, amount, cost });
+      renderWaccTable();
+    });
+    document.getElementById('waccResetBtn').addEventListener('click', () => {
+      waccSources = [];
+      renderWaccTable();
     });
   }
 
   // =========================================================================
-  // 3. CAPITAL BUDGETING
+  // TAB 2: CAPITAL BUDGETING
   // =========================================================================
-  function renderCapBud() {
-    const { waccRes, effectiveDiscountRate, cbRes, cbErr } = computeAll();
+  function renderCapBudTab() {
     const el = document.getElementById('mod-capbud');
-    const dur = state.capbud.duration;
-
     el.innerHTML = `
       <div class="corp-page-header">
         <div>
-          <div class="corp-kicker">Module 03 · Investment Appraisal</div>
+          <div class="corp-kicker">Tab 02</div>
           <h1 class="corp-title">Capital Budgeting</h1>
-          <p class="corp-subtitle">Evaluate investments using Payback, ARR, Discounted Payback, NPV, IRR, and Profitability Index.</p>
-        </div>
-        <div>
-          <span class="link-badge ${state.capbud.useLinkedWacc && waccRes ? '' : 'manual'}">
-            ${state.capbud.useLinkedWacc && waccRes ? `Linked to WACC (${effectiveDiscountRate}%)` : `Manual Discount Rate (${effectiveDiscountRate}%)`}
-          </span>
+          <p class="corp-subtitle">Evaluate an investment project using Payback Period, Discounted Payback Period, ARR, NPV, IRR, and Profitability Index.</p>
         </div>
       </div>
 
       <div class="corp-card" style="margin-bottom:20px;">
         <h3 class="corp-card-title">Project Inputs</h3>
         <div class="corp-form-grid">
-          <div class="corp-field">
-            <label for="cbName">Project Name</label>
-            <input id="cbName" type="text" value="${esc(state.capbud.projectName)}">
-          </div>
-          <div class="corp-field">
-            <label for="cbInit">Initial Investment (₹)</label>
-            <input id="cbInit" type="number" value="${state.capbud.initialInvestment}" min="1">
-          </div>
-          <div class="corp-field">
-            <label for="cbDur">Duration (Years, 1–10)</label>
-            <input id="cbDur" type="number" value="${dur}" min="1" max="10">
-          </div>
-          <div class="corp-field">
-            <label for="cbSalvage">Salvage Value (₹)</label>
-            <input id="cbSalvage" type="number" value="${state.capbud.salvageValue}" min="0">
-          </div>
-          <div class="corp-field">
-            <label for="cbRateMode">Discount Rate Source</label>
-            <select id="cbRateMode">
-              <option value="linked" ${state.capbud.useLinkedWacc ? 'selected' : ''}>Link to WACC (${waccRes ? waccRes.wacc.toFixed(2) + '%' : 'N/A'})</option>
-              <option value="manual" ${!state.capbud.useLinkedWacc ? 'selected' : ''}>Manual Override</option>
-            </select>
-          </div>
-          <div class="corp-field">
-            <label for="cbManualRate">Manual Discount Rate (%)</label>
-            <input id="cbManualRate" type="number" step="0.1" value="${state.capbud.manualDiscountRate}" ${state.capbud.useLinkedWacc ? 'disabled' : ''}>
-          </div>
+          <div class="corp-field"><label>Project Name</label><input id="cbName" type="text" value="Machinery Expansion"></div>
+          <div class="corp-field"><label>Initial Investment (₹)</label><input id="cbInit" type="number" min="1" value="1000000"></div>
+          <div class="corp-field"><label>Project Life (Years)</label><input id="cbLife" type="number" min="1" max="15" value="4"></div>
+          <div class="corp-field"><label>Discount Rate / Required Return (%)</label><input id="cbRate" type="number" step="0.1" min="0" value="10"></div>
+          <div class="corp-field"><label>Scrap Value (₹)</label><input id="cbScrap" type="number" min="0" value="100000"></div>
+          <div class="corp-field"><label>Avg Annual Accounting Profit (₹)</label><input id="cbProfit" type="number" value="180000"></div>
+          <div class="corp-field"><label>Max Acceptable Payback (Years)</label><input id="cbMaxPB" type="number" step="0.1" min="0.1" value="3.5"></div>
+          <div class="corp-field"><label>Target ARR (%)</label><input id="cbTargetARR" type="number" step="0.1" min="0" value="15"></div>
         </div>
-
-        <div class="corp-table-wrap" style="margin-bottom:14px;">
-          <table class="corp-table">
-            <thead>
-              <tr>
-                <th>Year</th>
-                <th class="num">Cash Inflow (₹)</th>
-                <th class="num">Cash Outflow (₹)</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${Array.from({ length: dur }, (_, i) => `
-                <tr>
-                  <td>Year ${i + 1}</td>
-                  <td class="num"><input type="number" class="cb-inflow" data-yr="${i}" value="${state.capbud.cashInflows[i] ?? 0}" style="width:140px; text-align:right;"></td>
-                  <td class="num"><input type="number" class="cb-outflow" data-yr="${i}" value="${state.capbud.cashOutflows[i] ?? 0}" style="width:140px; text-align:right;"></td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-        <button class="corp-btn corp-btn-primary" id="cbRecalcBtn">Calculate &amp; Save Project</button>
-      </div>
-
-      ${cbErr ? `<div class="corp-alert corp-alert-danger">${esc(cbErr)}</div>` : ''}
-
-      ${cbRes ? `
-      <div class="corp-grid-3">
-        <div class="corp-card">
-          <div class="kpi-label">Net Present Value (NPV)</div>
-          <div class="kpi-value ${cbRes.npv >= 0 ? 'positive' : 'negative'}">${fmt(cbRes.npv)}</div>
-          <div class="kpi-sub">Discounted at ${cbRes.discountRate.toFixed(2)}%</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Internal Rate of Return (IRR)</div>
-          <div class="kpi-value">${cbRes.irr !== null ? cbRes.irr.toFixed(2) + '%' : 'N/A'}</div>
-          <div class="kpi-sub">${cbRes.irrWarning ? esc(cbRes.irrWarning) : `Hurdle: ${cbRes.discountRate.toFixed(2)}%`}</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Profitability Index (PI)</div>
-          <div class="kpi-value ${cbRes.pi > 1 ? 'positive' : 'negative'}">${cbRes.pi.toFixed(2)}</div>
-          <div class="kpi-sub">PV of Inflows: ${fmt(cbRes.pvOfInflows)}</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Payback Period</div>
-          <div class="kpi-value">${cbRes.paybackPeriod !== null ? cbRes.paybackPeriod.toFixed(2) + ' yrs' : 'Not Recovered'}</div>
-          <div class="kpi-sub">Target: ${state.capbud.targetPayback} yrs</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Discounted Payback</div>
-          <div class="kpi-value">${cbRes.discountedPaybackPeriod !== null ? cbRes.discountedPaybackPeriod.toFixed(2) + ' yrs' : 'Not Recovered'}</div>
-          <div class="kpi-sub">Time-value adjusted</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Accounting Rate of Return</div>
-          <div class="kpi-value">${cbRes.arr.toFixed(2)}%</div>
-          <div class="kpi-sub">Avg Investment: ${fmt(cbRes.avgInvestment)}</div>
+        <div id="cbCashFlowsBox" class="corp-form-grid"></div>
+        <div style="display:flex; gap:8px;">
+          <button class="corp-btn corp-btn-primary" id="cbCalcBtn">Calculate All 6 Techniques</button>
+          <button class="corp-btn corp-btn-secondary" id="cbResetBtn">Reset</button>
         </div>
       </div>
-
-      <div class="corp-alert ${cbRes.verdict === 'FEASIBLE' ? 'corp-alert-success' : cbRes.verdict === 'CONDITIONALLY FEASIBLE' ? 'corp-alert-warning' : 'corp-alert-danger'}">
-        <strong>Feasibility Verdict: ${cbRes.verdict}</strong>
-        <ul style="margin:8px 0 0 18px; padding:0;">
-          ${cbRes.checks.map((c) => `<li><strong>${c.metric}:</strong> ${c.passed ? 'PASS' : 'FAIL'} — ${esc(c.detail)}</li>`).join('')}
-        </ul>
-      </div>
-
-      <div class="corp-card">
-        <h3 class="corp-card-title">Cash Flow &amp; Discounting Schedule</h3>
-        <div class="corp-table-wrap">
-          <table class="corp-table">
-            <thead>
-              <tr>
-                <th>Year</th>
-                <th class="num">Net Cash Flow</th>
-                <th class="num">Discount Factor</th>
-                <th class="num">Present Value</th>
-                <th class="num">Cumulative CF</th>
-                <th class="num">Cumulative DCF</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${cbRes.schedule.map((r) => `
-                <tr>
-                  <td>Year ${r.year}</td>
-                  <td class="num">${fmt(r.netCF)}</td>
-                  <td class="num">${r.discountFactor.toFixed(4)}</td>
-                  <td class="num">${fmt(r.pvCF)}</td>
-                  <td class="num">${fmt(r.cumulativeCF)}</td>
-                  <td class="num">${fmt(r.cumulativeDCF)}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>` : ''}
+      <div id="cbOut"></div>
     `;
 
-    document.getElementById('cbRecalcBtn').addEventListener('click', () => {
-      state.capbud.projectName = document.getElementById('cbName').value.trim() || 'Proposed Project';
-      state.capbud.initialInvestment = Number(document.getElementById('cbInit').value) || 0;
-      state.capbud.duration = Math.min(10, Math.max(1, Number(document.getElementById('cbDur').value) || 5));
-      state.capbud.salvageValue = Number(document.getElementById('cbSalvage').value) || 0;
-      state.capbud.useLinkedWacc = document.getElementById('cbRateMode').value === 'linked';
-      state.capbud.manualDiscountRate = Number(document.getElementById('cbManualRate').value) || 0;
+    const renderCFInputs = () => {
+      const life = Math.min(15, Math.max(1, parseInt(document.getElementById('cbLife').value, 10) || 4));
+      const box = document.getElementById('cbCashFlowsBox');
+      box.innerHTML = Array.from({ length: life }, (_, i) => `
+        <div class="corp-field">
+          <label>Year ${i + 1} Cash Inflow (₹)</label>
+          <input class="cb-cf" type="number" value="${350000 + i * 25000}">
+        </div>
+      `).join('');
+    };
+    document.getElementById('cbLife').addEventListener('change', renderCFInputs);
+    renderCFInputs();
 
-      document.querySelectorAll('.cb-inflow').forEach((inp) => {
-        state.capbud.cashInflows[Number(inp.dataset.yr)] = Number(inp.value) || 0;
-      });
-      document.querySelectorAll('.cb-outflow').forEach((inp) => {
-        state.capbud.cashOutflows[Number(inp.dataset.yr)] = Number(inp.value) || 0;
-      });
+    document.getElementById('cbCalcBtn').addEventListener('click', () => {
+      const out = document.getElementById('cbOut');
+      try {
+        const name = document.getElementById('cbName').value.trim() || 'Project';
+        const init = Number(document.getElementById('cbInit').value);
+        const rate = Number(document.getElementById('cbRate').value);
+        const scrap = Number(document.getElementById('cbScrap').value) || 0;
+        const avgProfit = Number(document.getElementById('cbProfit').value);
+        const maxPB = Number(document.getElementById('cbMaxPB').value);
+        const targetARR = Number(document.getElementById('cbTargetARR').value);
+        const inflows = Array.from(document.querySelectorAll('.cb-cf')).map((x) => Number(x.value));
 
-      saveState();
-      renderCapBud();
+        if (init <= 0) throw new Error('Initial investment must be greater than 0.');
+        if (rate < 0) throw new Error('Discount rate cannot be negative.');
+        if (inflows.some((v) => isNaN(v))) throw new Error('Fill all annual cash inflow fields.');
+
+        const res = CorpFinEngine.evaluateCapitalBudgeting({
+          projectName: name,
+          initialInvestment: init,
+          cashInflows: inflows,
+          discountRate: rate,
+          salvageValue: scrap,
+          targetPayback: maxPB,
+          requiredARR: targetARR
+        });
+
+        const avgInv = (init + scrap) / 2;
+        const arr = (avgProfit / avgInv) * 100;
+
+        out.innerHTML = `
+          <div class="corp-grid-3">
+            <div class="corp-card"><div class="kpi-label">Payback Period</div><div class="kpi-value">${res.paybackPeriod !== null ? res.paybackPeriod.toFixed(2) + ' yrs' : 'Not Recovered'}</div></div>
+            <div class="corp-card"><div class="kpi-label">Discounted Payback</div><div class="kpi-value">${res.discountedPaybackPeriod !== null ? res.discountedPaybackPeriod.toFixed(2) + ' yrs' : 'Not Recovered'}</div></div>
+            <div class="corp-card"><div class="kpi-label">ARR</div><div class="kpi-value">${arr.toFixed(2)}%</div><div class="kpi-sub">Avg Inv: ${fmt(avgInv)}</div></div>
+            <div class="corp-card"><div class="kpi-label">NPV</div><div class="kpi-value ${res.npv >= 0 ? 'positive' : 'negative'}">${fmt(res.npv)}</div></div>
+            <div class="corp-card"><div class="kpi-label">IRR</div><div class="kpi-value">${res.irr !== null ? res.irr.toFixed(2) + '%' : 'N/A'}</div></div>
+            <div class="corp-card"><div class="kpi-label">Profitability Index</div><div class="kpi-value ${res.pi > 1 ? 'positive' : 'negative'}">${res.pi.toFixed(2)}</div></div>
+          </div>
+
+          <div class="corp-card" style="margin-bottom:20px;">
+            <h3 class="corp-card-title">Project Feasibility Summary</h3>
+            <div class="corp-table-wrap">
+              <table class="corp-table">
+                <thead><tr><th>Technique</th><th class="num">Calculated Result</th><th>Decision</th></tr></thead>
+                <tbody>
+                  <tr><td>Payback Period</td><td class="num">${res.paybackPeriod !== null ? res.paybackPeriod.toFixed(2) + ' yrs' : 'Not Recovered'}</td><td>${res.paybackPeriod !== null && res.paybackPeriod <= maxPB ? 'Accept' : 'Reject'}</td></tr>
+                  <tr><td>Discounted Payback</td><td class="num">${res.discountedPaybackPeriod !== null ? res.discountedPaybackPeriod.toFixed(2) + ' yrs' : 'Not Recovered'}</td><td>${res.discountedPaybackPeriod !== null && res.discountedPaybackPeriod <= maxPB ? 'Accept' : 'Reject'}</td></tr>
+                  <tr><td>ARR</td><td class="num">${arr.toFixed(2)}%</td><td>${arr >= targetARR ? 'Accept' : 'Reject'}</td></tr>
+                  <tr><td>NPV</td><td class="num">${fmt(res.npv)}</td><td>${res.npv > 0 ? 'Accept' : res.npv < 0 ? 'Reject' : 'Indifferent'}</td></tr>
+                  <tr><td>IRR</td><td class="num">${res.irr !== null ? res.irr.toFixed(2) + '%' : 'N/A'}</td><td>${res.irr !== null && res.irr > rate ? 'Accept' : 'Reject'}</td></tr>
+                  <tr><td>Profitability Index</td><td class="num">${res.pi.toFixed(2)}</td><td>${res.pi > 1 ? 'Accept' : 'Reject'}</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      } catch (e) {
+        out.innerHTML = `<div class="corp-alert corp-alert-danger">${esc(e.message)}</div>`;
+      }
     });
+    document.getElementById('cbResetBtn').addEventListener('click', () => { renderCFInputs(); document.getElementById('cbOut').innerHTML = ''; });
   }
 
   // =========================================================================
-  // 4. WORKING CAPITAL MANAGEMENT
+  // TAB 3: WORKING CAPITAL ESTIMATION
   // =========================================================================
-  function renderWC() {
-    const { wcRes } = computeAll();
+  function renderWCTab() {
     const el = document.getElementById('mod-wc');
-
     el.innerHTML = `
       <div class="corp-page-header">
         <div>
-          <div class="corp-kicker">Module 04 · Liquidity &amp; Operations</div>
-          <h1 class="corp-title">Working Capital Management</h1>
-          <p class="corp-subtitle">Estimate Gross &amp; Net Working Capital, Operating Cycle, Cash Conversion Cycle, and calculation-driven optimization actions.</p>
-        </div>
-      </div>
-
-      <div class="corp-grid-4">
-        <div class="corp-card">
-          <div class="kpi-label">Net Working Capital</div>
-          <div class="kpi-value ${wcRes.netWorkingCapital >= 0 ? 'positive' : 'negative'}">${fmt(wcRes.netWorkingCapital)}</div>
-          <div class="kpi-sub">Gross CA: ${fmt(wcRes.grossWorkingCapital)}</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Operating Cycle</div>
-          <div class="kpi-value">${wcRes.operatingCycle !== null ? wcRes.operatingCycle.toFixed(1) + ' days' : 'N/A'}</div>
-          <div class="kpi-sub">Inv (${wcRes.inventoryDays !== null ? wcRes.inventoryDays.toFixed(1) : '-'}) + Debtors (${wcRes.debtorDays !== null ? wcRes.debtorDays.toFixed(1) : '-'})</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Cash Conversion Cycle</div>
-          <div class="kpi-value">${wcRes.cashConversionCycle !== null ? wcRes.cashConversionCycle.toFixed(1) + ' days' : 'N/A'}</div>
-          <div class="kpi-sub">Creditor Days: ${wcRes.creditorDays !== null ? wcRes.creditorDays.toFixed(1) : '-'}</div>
-        </div>
-        <div class="corp-card">
-          <div class="kpi-label">Operating WC</div>
-          <div class="kpi-value">${fmt(wcRes.operatingWorkingCapital)}</div>
-          <div class="kpi-sub">Total CL: ${fmt(wcRes.totalCurrentLiabilities)}</div>
-        </div>
-      </div>
-
-      <div class="corp-grid-2">
-        <div class="corp-card">
-          <h3 class="corp-card-title">Current Assets &amp; Liabilities (₹)</h3>
-          <div class="corp-form-grid">
-            <div class="corp-field"><label>Raw Material</label><input class="wc-inp" data-k="rawMaterial" type="number" value="${state.wc.rawMaterial}"></div>
-            <div class="corp-field"><label>Work-in-Progress</label><input class="wc-inp" data-k="wip" type="number" value="${state.wc.wip}"></div>
-            <div class="corp-field"><label>Finished Goods</label><input class="wc-inp" data-k="finishedGoods" type="number" value="${state.wc.finishedGoods}"></div>
-            <div class="corp-field"><label>Trade Receivables</label><input class="wc-inp" data-k="receivables" type="number" value="${state.wc.receivables}"></div>
-            <div class="corp-field"><label>Cash &amp; Bank</label><input class="wc-inp" data-k="cash" type="number" value="${state.wc.cash}"></div>
-            <div class="corp-field"><label>Trade Payables</label><input class="wc-inp" data-k="payables" type="number" value="${state.wc.payables}"></div>
-            <div class="corp-field"><label>Outstanding Wages</label><input class="wc-inp" data-k="outstandingWages" type="number" value="${state.wc.outstandingWages}"></div>
-            <div class="corp-field"><label>Short-Term Borrowings</label><input class="wc-inp" data-k="shortTermBorrowings" type="number" value="${state.wc.shortTermBorrowings}"></div>
-          </div>
-        </div>
-
-        <div class="corp-card">
-          <h3 class="corp-card-title">Annual Operating Denominators</h3>
-          <div class="corp-form-grid">
-            <div class="corp-field"><label>Cost of Goods Sold (COGS) (₹)</label><input class="wc-inp" data-k="cogs" type="number" value="${state.wc.cogs}"></div>
-            <div class="corp-field"><label>Annual Credit Sales (₹)</label><input class="wc-inp" data-k="creditSales" type="number" value="${state.wc.creditSales}"></div>
-            <div class="corp-field"><label>Annual Credit Purchases (₹)</label><input class="wc-inp" data-k="creditPurchases" type="number" value="${state.wc.creditPurchases}"></div>
-            <div class="corp-field"><label>Operating Days / Year</label><input class="wc-inp" data-k="operatingDays" type="number" value="${state.wc.operatingDays}"></div>
-          </div>
-          <button class="corp-btn corp-btn-primary" id="wcSaveBtn">Update Working Capital</button>
-        </div>
-      </div>
-
-      <div class="corp-alert corp-alert-info">
-        <strong>Optimization Recommendations (Based on Your Inputs):</strong>
-        <ul style="margin:8px 0 0 18px; padding:0;">
-          ${wcRes.recommendations.map((r) => `<li>${esc(r)}</li>`).join('')}
-        </ul>
-      </div>
-    `;
-
-    document.getElementById('wcSaveBtn').addEventListener('click', () => {
-      document.querySelectorAll('.wc-inp').forEach((inp) => {
-        state.wc[inp.dataset.k] = Number(inp.value) || 0;
-      });
-      saveState();
-      renderWC();
-    });
-  }
-
-  // =========================================================================
-  // 5. BUSINESS CASE STUDY — DECCAN FOODS PVT. LTD.
-  // =========================================================================
-  function renderCaseStudy() {
-    const { waccRes, cbRes, wcRes } = computeAll();
-    const cs = state.caseStudy;
-    const profit = cs.annualRevenue - cs.annualOpex;
-    const el = document.getElementById('mod-case');
-
-    el.innerHTML = `
-      <div class="corp-page-header">
-        <div>
-          <div class="corp-kicker">Module 05 · Integrated SME Case Study</div>
-          <h1 class="corp-title">Deccan Foods Pvt. Ltd.</h1>
-          <p class="corp-subtitle">Illustrative Indian food manufacturing SME planning expansion. All figures below are editable illustrative assumptions, not audited financial statements.</p>
+          <div class="corp-kicker">Tab 03</div>
+          <h1 class="corp-title">Working Capital Estimation</h1>
+          <p class="corp-subtitle">Calculate Inventory Holding Period, Debtors Collection Period, Creditors Payment Period, and Net Working Capital.</p>
         </div>
       </div>
 
       <div class="corp-card" style="margin-bottom:20px;">
-        <h3 class="corp-card-title">Editable Business Assumptions</h3>
+        <h3 class="corp-card-title">Business Operating Inputs (₹)</h3>
         <div class="corp-form-grid">
-          <div class="corp-field"><label>Initial Business Investment (₹)</label><input class="cs-inp" data-k="initialInvestment" type="number" value="${cs.initialInvestment}"></div>
-          <div class="corp-field"><label>Equity Funding (₹)</label><input class="cs-inp" data-k="equityFunding" type="number" value="${cs.equityFunding}"></div>
-          <div class="corp-field"><label>Bank Loan (₹)</label><input class="cs-inp" data-k="bankLoan" type="number" value="${cs.bankLoan}"></div>
-          <div class="corp-field"><label>Annual Revenue (₹)</label><input class="cs-inp" data-k="annualRevenue" type="number" value="${cs.annualRevenue}"></div>
-          <div class="corp-field"><label>Annual Operating Expenses (₹)</label><input class="cs-inp" data-k="annualOpex" type="number" value="${cs.annualOpex}"></div>
-          <div class="corp-field"><label>Proposed Expansion</label><input class="cs-inp" data-k="proposedExpansion" type="text" value="${esc(cs.proposedExpansion)}"></div>
-        </div>
-        <button class="corp-btn corp-btn-primary" id="csSaveBtn">Update Case Study</button>
-      </div>
-
-      <div class="corp-grid-2">
-        <div class="corp-card">
-          <h3 class="corp-card-title">1. Capital-Raising &amp; Financing Mix</h3>
-          <p class="corp-subtitle" style="margin-bottom:10px;">Total Initial Capital: <strong>${fmt(cs.equityFunding + cs.bankLoan)}</strong> (Equity: ${fmt(cs.equityFunding)} / Debt: ${fmt(cs.bankLoan)}). Linked WACC: <strong>${waccRes ? waccRes.wacc.toFixed(2) + '%' : 'N/A'}</strong>.</p>
-          <p class="corp-subtitle">Projected Annual Operating Profit (EBITDA): <strong class="${profit >= 0 ? 'positive' : 'negative'}">${fmt(profit)}</strong>. Working Capital Cycle: <strong>${wcRes.cashConversionCycle !== null ? wcRes.cashConversionCycle.toFixed(1) + ' days' : 'N/A'}</strong>.</p>
-        </div>
-        <div class="corp-card">
-          <h3 class="corp-card-title">2. CapEx Decision: ${esc(cs.proposedExpansion)}</h3>
-          ${cbRes ? `
-            <p class="corp-subtitle">Evaluated using the shared Capital Budgeting Engine at ${cbRes.discountRate.toFixed(2)}%:</p>
-            <ul style="font-size:13px; margin:8px 0 0 18px;">
-              <li><strong>NPV:</strong> ${fmt(cbRes.npv)}</li>
-              <li><strong>IRR:</strong> ${cbRes.irr !== null ? cbRes.irr.toFixed(2) + '%' : 'N/A'}</li>
-              <li><strong>Payback:</strong> ${cbRes.paybackPeriod !== null ? cbRes.paybackPeriod.toFixed(2) + ' yrs' : 'Not recovered'}</li>
-              <li><strong>Verdict:</strong> ${cbRes.verdict}</li>
-            </ul>
-          ` : '<p class="corp-subtitle">Configure Capital Budgeting to view CapEx appraisal.</p>'}
-        </div>
-      </div>
-
-      <div class="corp-card">
-        <h3 class="corp-card-title">3. Sustainability &amp; Responsible Business Practices</h3>
-        <div class="corp-table-wrap">
-          <table class="corp-table">
-            <thead>
-              <tr>
-                <th>Proposed Action</th>
-                <th>Business Benefit</th>
-                <th>Sustainability Benefit</th>
-                <th>Measurable KPI</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Energy-efficient packaging machinery</td>
-                <td>Reduces unit electricity cost by 12–18%</td>
-                <td>Lowers Scope 2 carbon emissions</td>
-                <td>kWh per 1,000 units packed</td>
-              </tr>
-              <tr>
-                <td>Recyclable &amp; reduced-gauge packaging</td>
-                <td>Cuts raw material packaging spend</td>
-                <td>Reduces plastic landfill waste</td>
-                <td>% recyclable packaging by weight</td>
-              </tr>
-              <tr>
-                <td>Local supplier development &amp; fair labor</td>
-                <td>Shortens lead times &amp; stabilizes supply</td>
-                <td>Supports local SMEs &amp; worker safety</td>
-                <td>% local sourcing; Lost-Time Injury Rate</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-
-    document.getElementById('csSaveBtn').addEventListener('click', () => {
-      document.querySelectorAll('.cs-inp').forEach((inp) => {
-        const k = inp.dataset.k;
-        state.caseStudy[k] = k === 'proposedExpansion' ? inp.value : (Number(inp.value) || 0);
-      });
-      saveState();
-      renderCaseStudy();
-    });
-  }
-
-  // =========================================================================
-  // 6. FINANCIAL REPORTS
-  // =========================================================================
-  function renderReports() {
-    const { waccRes, cbRes, wcRes } = computeAll();
-    const cs = state.caseStudy;
-    const el = document.getElementById('mod-reports');
-
-    el.innerHTML = `
-      <div class="corp-page-header no-print">
-        <div>
-          <div class="corp-kicker">Module 06 · Consolidated Output</div>
-          <h1 class="corp-title">Financial Analysis Report</h1>
-          <p class="corp-subtitle">Print-friendly consolidated report reflecting your live saved calculations.</p>
+          <div class="corp-field"><label>Raw Material Inventory</label><input id="wcRM" type="number" min="0" value="400000"></div>
+          <div class="corp-field"><label>Work-in-Progress Inventory</label><input id="wcWIP" type="number" min="0" value="150000"></div>
+          <div class="corp-field"><label>Finished Goods Inventory</label><input id="wcFG" type="number" min="0" value="350000"></div>
+          <div class="corp-field"><label>Cost of Goods Sold / Production Cost</label><input id="wcCOGS" type="number" min="1" value="4800000"></div>
+          <div class="corp-field"><label>Credit Sales</label><input id="wcSales" type="number" min="1" value="7200000"></div>
+          <div class="corp-field"><label>Average Trade Receivables</label><input id="wcRec" type="number" min="0" value="750000"></div>
+          <div class="corp-field"><label>Credit Purchases</label><input id="wcPur" type="number" min="1" value="3200000"></div>
+          <div class="corp-field"><label>Average Trade Payables</label><input id="wcPay" type="number" min="0" value="450000"></div>
+          <div class="corp-field"><label>Current Assets</label><input id="wcCA" type="number" min="0" value="2000000"></div>
+          <div class="corp-field"><label>Current Liabilities</label><input id="wcCL" type="number" min="0" value="900000"></div>
         </div>
         <div style="display:flex; gap:8px;">
-          <button class="corp-btn corp-btn-primary" id="repPrintBtn">Print / Save as PDF</button>
-          <button class="corp-btn corp-btn-secondary" id="repCsvBtn">Export CSV</button>
+          <button class="corp-btn corp-btn-primary" id="wcCalcBtn">Calculate Working Capital</button>
+          <button class="corp-btn corp-btn-secondary" id="wcResetBtn">Reset</button>
         </div>
       </div>
-
-      <div class="corp-card" style="margin-bottom:16px;">
-        <h2 style="margin:0 0 6px;">${esc(state.company.name)} — Consolidated Financial Report</h2>
-        <p class="corp-subtitle">Generated on ${new Date().toLocaleDateString('en-IN')} · ${state.isSample ? 'Illustrative Assumptions' : 'User Saved Data'}</p>
-      </div>
-
-      <div class="corp-grid-2">
-        <div class="corp-card">
-          <h3 class="corp-card-title">1. Funding &amp; Cost of Capital</h3>
-          <p style="font-size:13px;">WACC: <strong>${waccRes ? waccRes.wacc.toFixed(2) + '%' : 'N/A'}</strong> (${state.wacc.weightingMode} value)</p>
-          <p style="font-size:13px;">Total Capital: <strong>${waccRes ? fmt(waccRes.totalCapital) : 'N/A'}</strong></p>
-        </div>
-        <div class="corp-card">
-          <h3 class="corp-card-title">2. Capital Budgeting (${cbRes ? esc(cbRes.projectName) : 'N/A'})</h3>
-          <p style="font-size:13px;">NPV: <strong>${cbRes ? fmt(cbRes.npv) : 'N/A'}</strong> · IRR: <strong>${cbRes && cbRes.irr !== null ? cbRes.irr.toFixed(2) + '%' : 'N/A'}</strong> · PI: <strong>${cbRes ? cbRes.pi.toFixed(2) : 'N/A'}</strong></p>
-          <p style="font-size:13px;">Verdict: <strong>${cbRes ? cbRes.verdict : 'N/A'}</strong></p>
-        </div>
-        <div class="corp-card">
-          <h3 class="corp-card-title">3. Working Capital</h3>
-          <p style="font-size:13px;">Net Working Capital: <strong>${fmt(wcRes.netWorkingCapital)}</strong></p>
-          <p style="font-size:13px;">Cash Conversion Cycle: <strong>${wcRes.cashConversionCycle !== null ? wcRes.cashConversionCycle.toFixed(1) + ' days' : 'N/A'}</strong></p>
-        </div>
-        <div class="corp-card">
-          <h3 class="corp-card-title">4. Revenue &amp; OpEx Projection</h3>
-          <p style="font-size:13px;">Annual Revenue: <strong>${fmt(cs.annualRevenue)}</strong> · OpEx: <strong>${fmt(cs.annualOpex)}</strong></p>
-          <p style="font-size:13px;">Projected Operating Profit: <strong>${fmt(cs.annualRevenue - cs.annualOpex)}</strong></p>
-        </div>
-      </div>
+      <div id="wcOut"></div>
     `;
 
-    document.getElementById('repPrintBtn').addEventListener('click', () => window.print());
-    document.getElementById('repCsvBtn').addEventListener('click', () => {
-      const rows = [
-        ['Section', 'Metric', 'Value'],
-        ['Company', 'Name', state.company.name],
-        ['WACC', 'Weighted Average Cost of Capital', waccRes ? waccRes.wacc.toFixed(2) + '%' : 'N/A'],
-        ['Capital Budgeting', 'NPV', cbRes ? cbRes.npv.toFixed(2) : 'N/A'],
-        ['Capital Budgeting', 'IRR', cbRes && cbRes.irr !== null ? cbRes.irr.toFixed(2) + '%' : 'N/A'],
-        ['Working Capital', 'Net Working Capital', wcRes.netWorkingCapital.toFixed(2)],
-        ['Working Capital', 'Cash Conversion Cycle (days)', wcRes.cashConversionCycle !== null ? wcRes.cashConversionCycle.toFixed(1) : 'N/A']
-      ];
-      const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-      const blob = new Blob([csv], { type: 'text/csv' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'FinSight_Report.csv';
-      a.click();
+    document.getElementById('wcCalcBtn').addEventListener('click', () => {
+      const out = document.getElementById('wcOut');
+      try {
+        const rm = Number(document.getElementById('wcRM').value);
+        const wip = Number(document.getElementById('wcWIP').value);
+        const fg = Number(document.getElementById('wcFG').value);
+        const cogs = Number(document.getElementById('wcCOGS').value);
+        const sales = Number(document.getElementById('wcSales').value);
+        const rec = Number(document.getElementById('wcRec').value);
+        const pur = Number(document.getElementById('wcPur').value);
+        const pay = Number(document.getElementById('wcPay').value);
+        const ca = Number(document.getElementById('wcCA').value);
+        const cl = Number(document.getElementById('wcCL').value);
+
+        if (cogs <= 0 || sales <= 0 || pur <= 0) throw new Error('COGS, Credit Sales, and Credit Purchases must be greater than 0.');
+        if ([rm, wip, fg, rec, pay, ca, cl].some((v) => v < 0 || isNaN(v))) throw new Error('All amounts must be non-negative numbers.');
+
+        const avgInv = rm + wip + fg;
+        const invDays = (avgInv / cogs) * 365;
+        const debDays = (rec / sales) * 365;
+        const credDays = (pay / pur) * 365;
+        const nwc = ca - cl;
+
+        const suggestions = [];
+        if (invDays > 60) suggestions.push(`Inventory Holding Period is ${invDays.toFixed(1)} days — improve inventory management and avoid unnecessary stock accumulation.`);
+        if (debDays > 45) suggestions.push(`Debtors Collection Period is ${debDays.toFixed(1)} days — follow up on overdue payments and tighten collection practices.`);
+        if (credDays < 30) suggestions.push(`Creditors Payment Period is ${credDays.toFixed(1)} days — negotiate more favorable payment terms with suppliers.`);
+        if (nwc < 0) suggestions.push(`Net Working Capital is negative (${fmt(nwc)}) — current liabilities exceed current assets.`);
+        if (suggestions.length === 0) suggestions.push('Working capital cycle metrics are within healthy operating ranges.');
+
+        out.innerHTML = `
+          <div class="corp-grid-4">
+            <div class="corp-card"><div class="kpi-label">Inventory Holding</div><div class="kpi-value">${invDays.toFixed(1)} days</div><div class="kpi-sub">(${fmt(avgInv)} / ${fmt(cogs)}) × 365</div></div>
+            <div class="corp-card"><div class="kpi-label">Debtors Collection</div><div class="kpi-value">${debDays.toFixed(1)} days</div><div class="kpi-sub">(${fmt(rec)} / ${fmt(sales)}) × 365</div></div>
+            <div class="corp-card"><div class="kpi-label">Creditors Payment</div><div class="kpi-value">${credDays.toFixed(1)} days</div><div class="kpi-sub">(${fmt(pay)} / ${fmt(pur)}) × 365</div></div>
+            <div class="corp-card"><div class="kpi-label">Net Working Capital</div><div class="kpi-value ${nwc >= 0 ? 'positive' : 'negative'}">${fmt(nwc)}</div><div class="kpi-sub">${fmt(ca)} − ${fmt(cl)}</div></div>
+          </div>
+          <div class="corp-alert corp-alert-info">
+            <strong>Working Capital Improvement Suggestions:</strong>
+            <ul style="margin:8px 0 0 18px; padding:0;">${suggestions.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
+          </div>
+        `;
+      } catch (e) {
+        out.innerHTML = `<div class="corp-alert corp-alert-danger">${esc(e.message)}</div>`;
+      }
     });
+    document.getElementById('wcResetBtn').addEventListener('click', () => { document.getElementById('wcOut').innerHTML = ''; });
   }
 
-  // =========================================================================
-  // INIT & GLOBAL HANDLERS
-  // =========================================================================
   document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('.corp-nav-btn, .corp-side-btn').forEach((btn) => {
-      btn.addEventListener('click', () => switchModule(btn.dataset.module));
+    const savedTheme = localStorage.getItem('finsight_theme') || 'light';
+    if (savedTheme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    document.getElementById('themeToggle')?.addEventListener('click', () => {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const next = isDark ? 'light' : 'dark';
+      if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      else document.documentElement.removeAttribute('data-theme');
+      localStorage.setItem('finsight_theme', next);
     });
 
-    document.getElementById('mobileMenuBtn')?.addEventListener('click', () => {
-      document.getElementById('corpSidebar')?.classList.toggle('open');
+    document.querySelectorAll('.corp-nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.module));
     });
 
-    document.getElementById('exportJsonBtn')?.addEventListener('click', () => {
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'FinSight_Backup.json';
-      a.click();
-    });
-
-    document.getElementById('importJsonInput')?.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        try {
-          const parsed = JSON.parse(ev.target.result);
-          state = { ...getDefaultState(), ...parsed };
-          saveState();
-          renderOverview();
-          alert('Project backup imported successfully.');
-        } catch {
-          alert('Invalid JSON backup file.');
-        }
-      };
-      reader.readAsText(file);
-    });
-
-    renderOverview();
+    renderWaccTab();
+    renderCapBudTab();
+    renderWCTab();
   });
 })();
